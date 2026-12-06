@@ -1,0 +1,18 @@
+# Include every Splitwise group covering the period managed in Excel.
+# The date is inclusive. Older planner entries are preserved.
+start_date = 2026-01-01
+currency = "PLN"
+output_dir = "data/processed"
+shared_group_ids = []
+
+[jakub]
+profile = "Jakub"
+user_id = 0 # Replace with the Splitwise member ID.
+group_ids = []
+planner = "planners/Ultimate-Jakub-Budget.xlsx"
+
+[lucja]
+profile = "Lucja"
+user_id = 0 # Replace with the Splitwise member ID.
+group_ids = []
+planner = "planners/Ultimate-Lucja-Budget.xlsx"

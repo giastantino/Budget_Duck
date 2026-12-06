@@ -1,243 +1,48 @@
 # Budget Duck 🦆
 
-A Python ETL pipeline for extracting expense data from Splitwise and loading it into DuckDB for analysis and learning dbt.
+## Splitwise → CSV → Excel
 
-## Overview
+The current import runs on Windows with Python 3.11+ and desktop Excel. Install
+its dependencies and copy the sample configuration:
 
-This project extracts expense data from the Splitwise API, transforms it into a normalized format, and loads it into a DuckDB database.
-
-## Project Structure
-
-```
-Budget_Duck/
-├── scripts/
-│   ├── etl/
-│   │   └── extract_splitwise.py    # Main ETL logic
-│   └── utils/
-│       ├── splitwise_client.py     # Splitwise authentication
-│       └── db_connection.py        # Database connection manager
-├── sql/
-│   └── schema/
-│       └── create_raw_tables.sql   # Database schema
-├── db_files/
-│   └── budget.duckdb              # DuckDB database (created automatically)
-├── dev.py                         # Development script
-├── main.py                        # Production entry point
-├── requirements.txt               # Python dependencies
-├── .env.example                   # Environment variables template
-└── README.md                      # This file
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-budget.txt
+Copy-Item budget.example.toml budget.toml
 ```
 
-## Setup
+In `budget.toml`, set the actual group IDs, planner paths, currency and
+the first date managed by the import. List **all** groups with expenses in
+that period. Shared groups must be accessible to both accounts if both
+single-person modes are used. Prefer testing with copies of the planners.
+Credentials are stored in Windows Credential Manager. For each profile use services Splitwise_<PROFILE>_Consumer_Key, Splitwise_<PROFILE>_Consumer_Secret and Splitwise_<PROFILE>_API_Key, with usernames Consumer_Key, Consumer_Secret and API_Key respectively.
 
-### 1. Clone the repository
-
-```bash
-git clone <your-repo-url>
-cd Budget_Duck
+```powershell
+.\run_budget.bat --month 11.2026
+.\run_budget.bat --month 11.2026 --person lucja
+.\run_budget.bat --person both
+.\run_budget.bat --person jakub
+.\run_budget.bat --person lucja
+.\.venv\Scripts\python.exe -m unittest tests.test_budget_pipeline
 ```
 
-### 2. Create virtual environment
+With `--month MM.RRRR`, the import tries both Splitwise profiles and selects
+groups that include the month in their names. Set each person's `user_id` and
+planner path in the configuration. This mode discovers group IDs automatically.
+If a profile fails, the error is logged and imports continue with groups
+visible to the other profile. Shared groups can supply both planners, while
+groups inaccessible from either working profile are missing from the result.
+Only expenses dated in the requested month are replaced in each planner.
 
-```bash
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-```
+Each run saves one current CSV per selected person and updates their existing
+`Tracking` table on `Budget Tracking`. The table's Expenses entries from
+the configured start date onward are regenerated from Splitwise. Older entries
+and other types, such as income, are carried forward. The planner uses one
+currency. The import stops if any expense for the selected period uses a
+different currency. Close the planners in Excel before running the import.
 
-### 3. Install dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
-### 4. Set up environment variables
-
-```bash
-cp .env.example .env
-# Edit .env with your configuration
-```
-
-### 5. Configure Splitwise credentials
-
-Store your Splitwise API credentials in the system keyring:
-
-```python
-import keyring
-
-# For each user (Jakub, Lucja, etc.)
-keyring.set_password("Splitwise_<USER>_Consumer_Key", "Consumer_Key", "your_consumer_key")
-keyring.set_password("Splitwise_<USER>_Consumer_Secret", "Consumer_Secret", "your_consumer_secret")
-keyring.set_password("Splitwise_<USER>_API_Key", "API_Key", "your_api_key")
-```
-
-## Usage
-
-### Basic ETL Run
-
-```bash
-python dev.py --user Jakub --group-id 82641053
-```
-
-### Command Line Options
-
-```bash
-# Full refresh (re-extract all data)
-python dev.py --user Lucja --group-id 82641053 --full-refresh
-
-# Custom batch size
-python dev.py --user Jakub --group-id 82641053 --batch-size 500
-
-# Disable data validation (faster processing)
-python dev.py --user Lucja --group-id 82641053 --no-validation
-
-# Disable incremental mode
-python dev.py --user Jakub --group-id 82641053 --no-incremental
-```
-
-### Programmatic Usage
-
-```python
-from scripts.etl.extract_splitwise import extract_splitwise, ETLConfig
-
-# Custom configuration
-config = ETLConfig(
-    batch_size=500,
-    validate_data=True,
-    incremental_mode=True
-)
-
-extract_splitwise(
-    user="Jakub",
-    group_id=82641053,
-    config=config,
-    full_refresh=False
-)
-```
-
-## Database Schema
-
-The pipeline creates a `raw.transactions` table with SCD Type 2 versioning:
-
-| Column | Type | Description |
-|--------|------|-------------|
-| transaction_id | BIGINT | Splitwise transaction ID (PK) |
-| group_id | BIGINT | Splitwise group ID |
-| date | DATE | Transaction date |
-| cost | DECIMAL(10,2) | Transaction amount |
-| currency_code | VARCHAR(3) | Currency (EUR, USD, etc.) |
-| description | TEXT | Transaction description |
-| updated_at | TIMESTAMP | Last updated timestamp |
-| created_at | TIMESTAMP | Creation timestamp |
-| is_payment | BOOLEAN | Whether this is a payment transaction |
-| category_id | BIGINT | Splitwise category ID |
-| category_name | TEXT | Category name |
-| users_json | TEXT | JSON array of user details |
-| version_start | TIMESTAMP | SCD Type 2 version start |
-| version_end | TIMESTAMP | SCD Type 2 version end |
-| is_current | BOOLEAN | Current version flag |
-
-## Configuration
-
-### Environment Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| ETL_BATCH_SIZE | 1000 | Batch size for database operations |
-| ETL_MAX_RETRIES | 3 | Maximum retry attempts for API calls |
-| ETL_INCREMENTAL | true | Enable incremental loading |
-| ETL_VALIDATE | true | Enable data validation |
-| ETL_API_TIMEOUT | 30 | API timeout in seconds |
-| LOG_LEVEL | INFO | Logging level |
-
-### Features
-
-#### Incremental Loading
-
-- Automatically detects the last processed timestamp
-- Only fetches new/updated records since last run
-- Falls back to full refresh if no previous data exists
-
-#### Data Validation
-
-- Validates required fields and data types
-- Checks for reasonable cost values
-- Validates JSON structure
-- Logs validation failures for debugging
-
-#### Error Handling
-
-- Retry logic for API failures with exponential backoff
-- Graceful handling of individual record failures
-- Comprehensive logging for troubleshooting
-
-#### Multi-Process Support
-
-- Connection pooling for concurrent access
-- Retry mechanisms for database locks
-- Read-only connections for query operations
-
-## Development
-
-### Running Tests
-
-```bash
-# Add tests when available
-pytest tests/
-```
-
-### Code Style
-
-```bash
-# Format code
-black scripts/
-flake8 scripts/
-```
-
-### Database Management
-
-```bash
-# Connect to DuckDB CLI
-duckdb db_files/budget.duckdb
-
-# Basic queries
-SELECT COUNT(*) FROM raw.transactions;
-SELECT * FROM raw.transactions WHERE is_current = true LIMIT 10;
-```
-
-## Future Plans
-
-- [ ] Add dbt transformations
-- [ ] Create staging and mart layers
-- [ ] Add data quality tests
-- [ ] Implement change data capture
-- [ ] Add web dashboard
-- [ ] Support multiple Splitwise groups
-- [ ] Add data export functionality
-
-## Troubleshooting
-
-### Common Issues
-
-**Polish characters not displaying correctly:**
-
-- Ensure your schema file is saved as UTF-8
-- Check that TEXT fields are used instead of VARCHAR
-
-**Database locked errors:**
-
-- The connection manager handles this automatically with retries
-- Ensure only one long-running process accesses the database
-
-**API rate limiting:**
-
-- The retry mechanism handles temporary failures
-- Consider reducing batch sizes for large datasets
-
-**Memory issues with large datasets:**
-
-- Reduce batch size using `--batch-size` parameter
-- Enable incremental mode to process only new data
-
-### Logging
-
-Logs are written to both console and `etl.log` file. Set `LOG_LEVEL=DEBUG` in your `.env` file for detailed debugging.
+To schedule later, point Windows Task Scheduler at `run_budget.bat` with
+`--person both` and use the Windows account that has the Splitwise credentials
+and desktop Excel. Configure the task to run only when that user is logged on,
+and set it to skip starting a second instance while one is running. The script
+writes to `etl.log` and returns a nonzero exit code on failure.

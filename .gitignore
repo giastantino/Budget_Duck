@@ -3,6 +3,7 @@
 .env
 .env.*
 !.env.example
+/budget.toml
 credentials/
 secrets/
 config/local/
@@ -21,6 +22,7 @@ config/local/
 *.duckdb.wal
 db_files/
 data/raw/
+data/archive/
 data/processed/
 data/external/
 sql/.dbeaver/
